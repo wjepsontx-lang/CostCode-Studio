@@ -1,7 +1,7 @@
 // CostCode Studio offline support.
 // The app page is fetched fresh when online (so updates show up) and served from the saved copy when offline.
 // Helper libraries (receipt reading, PDF reading) are saved the first time they are used.
-const CACHE='costcode-studio-v4';
+const CACHE='costcode-studio-v5';
 const CORE=['./','./index.html','./manifest.webmanifest','./icons/icon-192.png','./icons/icon-512.png','./icons/icon-maskable-512.png',
  'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js','https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js'];
 self.addEventListener('install',e=>{e.waitUntil(caches.open(CACHE).then(c=>Promise.all(CORE.map(u=>c.add(u).catch(()=>{})))).then(()=>self.skipWaiting()))});

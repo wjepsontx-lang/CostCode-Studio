@@ -1574,6 +1574,7 @@ el('masterCards').addEventListener('change',e=>{let f=e.target.files[0];if(f)loa
    // General-ledger-only expenses must not be converted into job charges.
    if(MEALS_GLS.has(String(r.gl||'').trim())&&!r.cost&&!r.cls&&!r.job)continue;
    if(isAP(r.gl))continue; // A/P items never get a job
+   if(r._jobFromNoteV67)continue; // V67: job came from a notes-app receipt; keep it over the hours ratio
    const card=digits(r.card);
    const company=$j('company').value;
    if(!window.costCodeCardholders?.[company]?.[card]){excluded++;continue;}
@@ -1927,7 +1928,8 @@ tr.needs-code-v67>td{background:#fff3a6!important}
      r.notes=[r.notes,`Notes receipt "${row.desc}" (${row.who}) — coding not certain${s?.hints?.length?': '+s.hints.join(' · '):''}`].filter(Boolean).join('; ')}}
    const jc=jobCheck(row);
    if(jc){const before=String(r.job||'').trim();
-    if(before!==jc.job){r.job=jc.job;r._jobFromNoteV67=true;r.notes=[r.notes,`Job ${jc.job} from notes receipt`+(before?` (was ${before})`:'')].filter(Boolean).join('; ')}
+    r._jobFromNoteV67=true; // the hours-ratio job split leaves this line alone
+    if(before!==jc.job){r.job=jc.job;r.notes=[r.notes,`Job ${jc.job} from notes receipt`+(before?` (was ${before})`:'')].filter(Boolean).join('; ')}
     if(!jc.ok){r._needsCodeV67=true;r._jobBadV67=jc.job;r.reviewFlag=true;r.notes=[r.notes,jc.why].join('; ');}
     row.jobNote=jc.ok?'':jc.why}
    row.applied=true;

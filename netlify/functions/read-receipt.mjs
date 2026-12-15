@@ -72,11 +72,22 @@ ${glOnly || "(none provided)"}
 Always answer by calling the record_receipt tool.`;
 }
 
+// The key is normally ANTHROPIC_API_KEY; if it was saved under another name, use any variable holding an Anthropic key.
+function findKey() {
+  const fromNetlify = (name) => { try { return globalThis.Netlify?.env?.get(name) || ""; } catch { return ""; } };
+  const direct = process.env.ANTHROPIC_API_KEY || fromNetlify("ANTHROPIC_API_KEY");
+  if (direct) return direct;
+  for (const [, v] of Object.entries(process.env)) if (typeof v === "string" && v.trim().startsWith("sk-ant-")) return v.trim();
+  try { const all = globalThis.Netlify?.env?.toObject?.() || {}; for (const v of Object.values(all)) if (typeof v === "string" && v.trim().startsWith("sk-ant-")) return v.trim(); } catch {}
+  return "";
+}
+
 const json = (obj, status = 200) => new Response(JSON.stringify(obj), { status, headers: { "content-type": "application/json" } });
 
 export default async (req) => {
   if (req.method !== "POST") return json({ error: "Use POST" }, 405);
-  if (!process.env.ANTHROPIC_API_KEY) return json({ error: "no_key", message: "ANTHROPIC_API_KEY is not set in Netlify" }, 501);
+  const apiKey = findKey();
+  if (!apiKey) return json({ error: "no_key", message: "ANTHROPIC_API_KEY is not set in Netlify" }, 501);
 
   let body;
   try { body = await req.json(); } catch { return json({ error: "Bad JSON" }, 400); }
@@ -84,7 +95,7 @@ export default async (req) => {
   if (typeof image !== "string" || !image || image.length > MAX_IMAGE_BASE64) return json({ error: "Missing or too-large image" }, 400);
   if (!["image/jpeg", "image/png", "image/webp", "image/gif"].includes(media_type)) return json({ error: "Unsupported image type" }, 400);
 
-  const client = new Anthropic();
+  const client = new Anthropic({ apiKey });
   const encoder = new TextEncoder();
   const stream = new ReadableStream({
     async start(controller) {

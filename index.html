@@ -1760,7 +1760,7 @@ tr.needs-code-v67>td{background:#fff3a6!important}
   return out;
  }
  async function readCsv(file){const rows=csvParser((await file.text()).replace(/^﻿/,''));const grid=[];rows.forEach((r,i)=>{const cells={};r.forEach((v,j)=>{const m=String(v).match(/https?:\/\/\S+/);cells[j+1]={v,link:m?m[0]:''}});grid[i+1]=cells});return [{name:file.name,grid}]}
- const FIELDS={date:/^(date|receipt date|purchase date)$/i,company:/^company$/i,amount:/^(amount|total|receipt total)$/i,desc:/^(description|desc|note|notes|item|items|vendor|merchant)$/i,who:/^(turned in by|submitted by|employee|name|cardholder|by)$/i,cost:/^(cost ?code|cc)$/i,cls:/^(cost ?class|class)$/i,job:/^(job|job ?#|job number)$/i,gl:/^(gl|g\/l|gl account)$/i,receipt:/^(receipt|receipt link|image|photo|link|file)$/i,added:/^(added|created|uploaded)$/i,rid:/^(receipt id|id)$/i};
+ const FIELDS={date:/^(date|receipt date|purchase date)$/i,company:/^company$/i,amount:/^(amount|total|receipt total)$/i,desc:/^(description|desc|note|notes|item|items|vendor|merchant)$/i,who:/^(turned in by|submitted by|employee|name|cardholder|by)$/i,cost:/^(cost ?code|cc)$/i,cls:/^(cost ?class|class)$/i,job:/^(job|job ?#|job ?(?:number|no\.?|num)|job ?code)$/i,gl:/^(gl|g\/l|gl account)$/i,receipt:/^(receipt|receipt link|image|photo|link|file)$/i,added:/^(added|created|uploaded)$/i,rid:/^(receipt id|id)$/i};
  function rowsFromSheets(sheets){
   for(const sh of sheets){const grid=sh.grid;
    for(let hr=1;hr<Math.min(grid.length,15);hr++){const cells=grid[hr];if(!cells)continue;const map={};
@@ -1822,6 +1822,10 @@ tr.needs-code-v67>td{background:#fff3a6!important}
  }
  function pickUnique(c){if(!c.length)return null;if(c[0].score<65)return null;if(c[1]&&c[0].score-c[1].score<12)return null;return c[0].id}
 
+ // ---------- jobs ----------
+ function normJob(v){let j=String(v??'').trim();if(!j)return '';if($('company').value==='Crosspoint'&&/^\d{4}$/.test(j))j=j.slice(0,2)+'-'+j.slice(2);return j}
+ function knownJobs(){const set=new Set();try{for(const h of historyExamples)if(h.job)set.add(normJob(h.job))}catch(_){}for(const r of records)if(r.job&&!r._jobFromNoteV67)set.add(normJob(r.job));set.delete('');return set}
+ function jobCheck(row){const j=normJob(row.job);if(!j)return null;const known=knownJobs();if(!known.size)return {job:j,ok:true,why:'job from note (no job list loaded to check it against)'};return known.has(j)?{job:j,ok:true,why:'job from note'}:{job:j,ok:false,why:`job ${j} from the note is not in your history or this month's jobs — check it`}}
  // ---------- coding ----------
  const blankish=r=>!(String(r.gl||'').trim()||String(r.cost||'').trim()||String(r.cls||'').trim());
  const glOnlyOK=gl=>!!gl&&!/^50(?:02|03|04|05)$/.test(gl);
@@ -1830,19 +1834,19 @@ tr.needs-code-v67>td{background:#fff3a6!important}
   // 1. Cost code typed in the note
   if(row.cost){const code=currCodes().find(c=>String(c['Cost Code']).trim()===row.cost);
    if(code){const gl=/^various$/i.test(String(code['G/L']||'').trim())?row.gl:String(code['G/L']);const cls=String(code.Class||'');
-    if(gl&&(!row.cls||row.cls===cls))return {gl,cost:row.cost,cls,job:row.job||'',source:'Cost code typed in the note'};
+    if(gl&&(!row.cls||row.cls===cls))return {gl,cost:row.cost,cls,job:normJob(row.job),source:'Cost code typed in the note'};
     hints.push(`Note says cost code ${row.cost}`+(row.cls&&row.cls!==cls?` with class ${row.cls}, but the code list has class ${cls||'(none)'}`:'')+(gl?'':', and that code needs a GL'))}
    else hints.push(`Note's cost code ${row.cost} is not on the ${$('company').value} list`)}
   // 2. Company rules (set-if-blank rules that all agree)
   try{const hits=(companyRules||[]).filter(rule=>rule.enabled!==false&&rule.action!=='change'&&rule.action!=='cell'&&ruleMatch(rule,r)&&!ruleValidation(rule));
    if(hits.length){const keys=new Set(hits.map(h=>[h.gl,h.cost,h.cls].join('|')));
-    if(keys.size===1){const h=hits[0];if(h.gl&&(h.cost?h.cls:glOnlyOK(h.gl)))return {gl:h.gl,cost:h.cost||'',cls:h.cls||'',job:h.job||row.job||'',source:'Company rule: '+(h.name||'rule')}}
+    if(keys.size===1){const h=hits[0];if(h.gl&&(h.cost?h.cls:glOnlyOK(h.gl)))return {gl:h.gl,cost:h.cost||'',cls:h.cls||'',job:normJob(row.job)||h.job||'',source:'Company rule: '+(h.name||'rule')}}
     else hints.push('Company rules disagree')}}catch(_){}
   // 3. Strong history
-  try{const s=historyCandidate(r);if(s){if(s.confidence==='HIGH'&&validateHistoryCode(s)&&s.gl&&(s.cost?s.cls:glOnlyOK(s.gl)))return {gl:s.gl,cost:s.cost||'',cls:s.cls||'',job:s.job||row.job||'',source:'History (HIGH): '+s.reason};
+  try{const s=historyCandidate(r);if(s){if(s.confidence==='HIGH'&&validateHistoryCode(s)&&s.gl&&(s.cost?s.cls:glOnlyOK(s.gl)))return {gl:s.gl,cost:s.cost||'',cls:s.cls||'',job:normJob(row.job)||s.job||'',source:'History (HIGH): '+s.reason};
    hints.push(`History suggests ${[s.gl,s.cost,s.cls].filter(Boolean).join(' / ')} (${s.confidence})`)}}catch(_){}
   // 4. The receipt photo itself (fuel etc.)
-  if(row.facts){try{const c=suggestCode(row.facts,r);if(c&&c.gl&&c.cost&&c.cls&&c.confidence==='high')return {gl:c.gl,cost:c.cost,cls:c.cls,job:row.job||'',source:'Receipt photo: '+c.reason};if(c&&c.gl)hints.push(`Photo suggests ${c.gl} / ${c.cost} / ${c.cls} (${c.reason})`);else if(c?.reason)hints.push(c.reason)}catch(_){}}
+  if(row.facts){try{const c=suggestCode(row.facts,r);if(c&&c.gl&&c.cost&&c.cls&&c.confidence==='high')return {gl:c.gl,cost:c.cost,cls:c.cls,job:normJob(row.job),source:'Receipt photo: '+c.reason};if(c&&c.gl)hints.push(`Photo suggests ${c.gl} / ${c.cost} / ${c.cls} (${c.reason})`);else if(c?.reason)hints.push(c.reason)}catch(_){}}
   // 5. Merchant guesses are shown as hints only
   try{const g=preliminaryReferenceCandidate(r,currCodes(),currGL());if(g&&(g.gl||g.cost))hints.push(`Merchant guess ${[g.gl,g.cost,g.cls].filter(Boolean).join(' / ')}`)}catch(_){}
   if(row.desc)hints.push(`Note: "${row.desc}"`);
@@ -1866,7 +1870,8 @@ tr.needs-code-v67>td{background:#fff3a6!important}
     else if(!blankish(r))codeCell=`Already coded: ${escapeHtml([r.gl,r.job,r.cost,r.cls].map(x=>x||'—').join(' / '))}`;
     else if(s?.gl)codeCell=`<b>Will fill:</b> GL ${escapeHtml(s.gl)} · Job ${escapeHtml(s.job||'—')} · Cost ${escapeHtml(s.cost||'—')} · Class ${escapeHtml(s.cls||'—')}<div class="muted">${escapeHtml(s.source)}</div>`;
     else codeCell=`<b>Will stay blank (yellow)</b><div class="muted">${escapeHtml((s?.hints||[]).join(' · ')||'No sure coding source')}</div>`}
-   const cls=(!r||(blankish(r)&&!(row.code&&row.code.gl&&!row.applied)))?'n-yellow':row.applied?'n-good':'';
+   if(r&&row.job){const jc=jobCheck(row);if(jc)codeCell+=`<div class="muted" style="${jc.ok?'':'background:#fff3a6;font-weight:600'}">${escapeHtml(jc.ok?('Job '+jc.job+' will be filled from the note'):jc.why)}</div>`}
+   const cls=(!r||(row.job&&jobCheck(row)&&!jobCheck(row).ok)||(blankish(r)&&!(row.code&&row.code.gl&&!row.applied)))?'n-yellow':row.applied?'n-good':'';
    return `<tr class="${cls}"><td>${img}${open}${row.img?.error?`<div class="muted" style="max-width:170px">${escapeHtml(row.img.error)}</div>`:''}</td><td><b>${escapeHtml(row.date||'no date')}</b> · ${row.amount?money(row.amount):(row.facts?.amount?money(row.facts.amount)+' (read from photo)':'no amount')}<br>${escapeHtml(row.desc)}<div class="muted">${escapeHtml(row.who)}${row.cost||row.job?' · note coding: '+escapeHtml([row.job&&'job '+row.job,row.cost&&'cc '+row.cost,row.cls&&'class '+row.cls].filter(Boolean).join(', ')):''}</div></td><td>${matchCell}</td><td>${codeCell}</td></tr>`}).join('')}</tbody></table>`;
   const live=rows.filter(r=>!r.skip),matched=live.filter(r=>r.matchId!=null).length,sure=live.filter(r=>r.matchId!=null&&r.code?.gl).length;
   status(`${live.length} ${company} receipt(s) · ${matched} matched · ${sure} with sure coding`+(rows.length>live.length?` · ${rows.length-live.length} other-company row(s) skipped`:''));
@@ -1920,6 +1925,11 @@ tr.needs-code-v67>td{background:#fff3a6!important}
      r.notes=[r.notes,`Notes receipt: ${s.source}`].filter(Boolean).join('; ')}
     else{r._needsCodeV67=true;r.reviewFlag=true;yellow++;
      r.notes=[r.notes,`Notes receipt "${row.desc}" (${row.who}) — coding not certain${s?.hints?.length?': '+s.hints.join(' · '):''}`].filter(Boolean).join('; ')}}
+   const jc=jobCheck(row);
+   if(jc){const before=String(r.job||'').trim();
+    if(before!==jc.job){r.job=jc.job;r._jobFromNoteV67=true;r.notes=[r.notes,`Job ${jc.job} from notes receipt`+(before?` (was ${before})`:'')].filter(Boolean).join('; ')}
+    if(!jc.ok){r._needsCodeV67=true;r._jobBadV67=jc.job;r.reviewFlag=true;r.notes=[r.notes,jc.why].join('; ');}
+    row.jobNote=jc.ok?'':jc.why}
    row.applied=true;
    if(row.img?.file&&!receipts.some(x=>x.file===row.img.file)){receipts.push({file:row.img.file,amount:String(r.debit),card:r.card,date:recDate(r),facts:row.facts||{amount:r.debit,amounts:[{n:r.debit,weight:200}],card:'',date:row.date,kind:'',items:[],products:[],raw:'From notes app: '+row.desc},candidates:[{id:r.id,score:100,r,amount:r.debit}],selected:r.id,approved:true,fromNotes:true})}
   }
@@ -1931,7 +1941,7 @@ tr.needs-code-v67>td{background:#fff3a6!important}
  // keep yellow rows highlighted in Section 5 until they are coded
  const priorRender=window.render||render;
  window.__renderBeforeV67=priorRender;
- const paint=()=>{for(const r of records){if(r._needsCodeV67&&!blankish(r))r._needsCodeV67=false;const tr=document.getElementById('tx-'+r.id);if(tr)tr.classList.toggle('needs-code-v67',!!r._needsCodeV67)}};
+ const paint=()=>{for(const r of records){if(r._jobBadV67&&String(r.job||'')!==r._jobBadV67)r._jobBadV67=false;if(r._needsCodeV67&&!blankish(r)&&!r._jobBadV67)r._needsCodeV67=false;const tr=document.getElementById('tx-'+r.id);if(tr)tr.classList.toggle('needs-code-v67',!!r._needsCodeV67)}};
  try{render=function(){const out=priorRender.apply(this,arguments);paint();return out}}catch(_){window.render=function(){const out=priorRender.apply(this,arguments);paint();return out}}
 
  const input=$v('notesFileV67'),drop=$v('notesDropV67');

@@ -1,7 +1,9 @@
 # Netlify settings for CostCode Studio.
 # The app itself is the static folder "public" (no build step).
-# "netlify/functions" holds the small server function that reads receipt photos with Claude;
-# it uses the ANTHROPIC_API_KEY environment variable set in Netlify (never sent to the browser).
+# The receipt-photo reader (Claude) is netlify/edge-functions/read-receipt.mjs at /api/read-receipt.
+# An edge function can keep streaming while Claude works, so it isn't cut off at 30 seconds.
+# netlify/functions/read-receipt-fn.mjs is the same reader as a regular function, used only as a backup.
+# Both read the ANTHROPIC_API_KEY environment variable set in Netlify (never sent to the browser).
 [build]
   publish = "public"
 

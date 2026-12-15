@@ -1714,7 +1714,7 @@ tr.needs-code-v67>td{background:#fff3a6!important}
  const section=$v('receipts')?.closest('section');if(!section)return;
  const box=document.createElement('div');box.id='notesBoxV67';
  box.innerHTML=`<h3>Receipts from the notes app (Excel export)</h3>
- <p class="muted" style="margin:0">Export the Receipts list from the notes app and drop the Excel file here. Each receipt is matched to a charge for the company selected above by amount, date and who turned it in. Each receipt photo is opened from its link and read (by Claude when that is switched on). Matched charges get <b>Receipt = Y</b>. Coding is filled only when it is certain (cost code typed in the note, your company rules, strong history, or a clear fuel receipt); everything else stays blank, gets a 🚩 and turns <span style="background:#fff3a6;padding:0 4px">yellow</span>.</p>
+ <p class="muted" style="margin:0">Export the Receipts list from the notes app and drop the Excel file here. Each receipt is matched to a charge for the company selected above by amount, date and who turned it in. Each receipt photo is opened from its link and read (by Claude when that is switched on). Matched charges get <b>Receipt = Y</b>. Coding is filled only when it is certain (cost code typed in the note, your company rules, your house patterns, strong history, or Claude when it is sure); everything else stays blank, gets a 🚩 and turns <span style="background:#fff3a6;padding:0 4px">yellow</span>.</p>
  <div id="notesDropV67">Drop the notes-app Excel export here, or <u>click to choose it</u><input type="file" id="notesFileV67" accept=".xlsx,.csv" hidden></div>
  <div class="flex"><label style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" id="notesAiV67" checked> Read the photos with Claude AI (merchant, date, card, items and total; a few cents per receipt)</label><span class="muted" id="notesAiStateV67"></span></div>
  <div class="flex" style="margin-top:8px"><button id="notesAnalyzeV67" disabled>Match receipts to charges</button><button class="green" id="notesApplyV67" disabled>Mark Receipt = Y and fill sure coding</button><span class="pill" id="notesStatusV67">No export loaded</span></div>
@@ -1804,6 +1804,25 @@ tr.needs-code-v67>td{background:#fff3a6!important}
 
  // ---------- reading photos with Claude (server function /api/read-receipt) ----------
  const AI_KEY='costcode-studio-notes-ai';
+ // Walter's established house patterns (from his completed masters and his own rules). Fuel is left out on purpose:
+ // it depends on the cardholder. Each code is still checked against the company's code list before it is used.
+ const HOUSE_PATTERNS={
+  AMOT:[
+   {re:/HOME\s*DEPOT|LOWE'?S|HARBOR\s*FREIGHT|MCCOY/i,gl:'5004',cost:'6020',cls:'4',why:'Home Depot / Lowe\'s / Harbor Freight / McCoy\'s = Small Tools'},
+   {re:/O'?\s*REILLY|AUTO\s*ZONE|AUTOZONE|DISCOUNT\s*TIRE|TIRE/i,gl:'5004',cost:'6010',cls:'4',why:'Auto parts / tires = Equipment repair'},
+   {re:/AMAZON|AMZN/i,gl:'5003',cost:'4999',cls:'2',why:'Amazon = Misc materials'},
+   {re:/MEANS\s*HOME/i,gl:'5003',cost:'4110',cls:'2',why:'Means Home Center'},
+   {re:/SOLID\s*WASTE/i,gl:'5005',cost:'7190',cls:'8',why:'Solid Waste'}],
+  RWC:[
+   {re:/HOME\s*DEPOT|LOWE'?S/i,gl:'5004',cost:'6020',cls:'4',why:'Home Depot / Lowe\'s = Small Tools'},
+   {re:/AUTO\s*ZONE|AUTOZONE|KWIK\s*KAR|TIRE/i,gl:'5004',cost:'6010',cls:'4',why:'Auto parts / tires = Equipment repair'},
+   {re:/SAM'?S\s*CLUB|SAMS\s*CLUB/i,gl:'5005',cost:'8020',cls:'11',why:'Sam\'s = Ice / water'}],
+  Crosspoint:[
+   {re:/HOME\s*DEPOT|LOWE'?S/i,gl:'5003',cost:'210',cls:'2',why:'Home Depot / Lowe\'s = Misc job materials'}]
+ };
+ function housePattern(r){const list=HOUSE_PATTERNS[$('company').value]||[];const hit=list.find(h=>h.re.test(r.merchant||''));if(!hit)return null;
+  const code=currCodes().find(c=>String(c['Cost Code']).trim()===hit.cost&&glMatches(c['G/L'],hit.gl));return code?{...hit,cls:String(code.Class||hit.cls)}:null}
+ function patternsText(){return (HOUSE_PATTERNS[$('company').value]||[]).map(h=>`${h.why}: ${h.gl} / ${h.cost} / class ${h.cls}`).join('\n')}
  async function shrink(file){
   const bmp=await createImageBitmap(file);const k=Math.min(1,1280/Math.max(bmp.width,bmp.height));
   const c=document.createElement('canvas');c.width=Math.round(bmp.width*k);c.height=Math.round(bmp.height*k);c.getContext('2d').drawImage(bmp,0,0,c.width,c.height);
@@ -1814,11 +1833,15 @@ tr.needs-code-v67>td{background:#fff3a6!important}
  async function aiRead(row){
   if(!/^https?:$/.test(location.protocol))return {error:'The Claude reader only works in the installed app (the Netlify address).'};
   if(!/^image\//.test(row.img.file.type))return {error:'Not an image'};
-  let res;try{res=await fetch('/api/read-receipt',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({image:await shrink(row.img.file),media_type:'image/jpeg',company:$('company').value,codes:codeListText(),gl_only:glOnlyText(),note:[row.desc,row.who].filter(Boolean).join(' — ')})})}
-  catch(e){return {error:'Could not reach the Claude reader'}}
+  const payload=JSON.stringify({image:await shrink(row.img.file),media_type:'image/jpeg',company:$('company').value,codes:codeListText(),gl_only:glOnlyText(),patterns:patternsText(),note:[row.desc,row.who].filter(Boolean).join(' — ')});
+  let res,text='';
+  for(const url of ['/api/read-receipt','/api/read-receipt-fn']){ // edge reader first; the regular one is a backup
+   try{res=await fetch(url,{method:'POST',headers:{'content-type':'application/json'},body:payload});text=(await res.text()).trim()}catch(e){res=null;text=''}
+   if(res&&res.status!==404&&text.startsWith('{'))break}
+  if(!res)return {error:'Could not reach the Claude reader'};
   if(res.status===501)return {error:'no_key'};
   if(res.status===404)return {error:'The Claude reader is not on this site yet'};
-  const text=(await res.text()).trim();let out;
+  let out;
   try{out=JSON.parse(text)}catch(_){return {error:text?`unexpected answer (status ${res.status}): ${text.replace(/<[^>]+>/g,' ').replace(/\s+/g,' ').slice(0,140)}`:`no answer (status ${res.status}); the reader was probably cut off for taking too long`,retry:!text}}
   if(out.error==='timeout')return {error:'Claude took too long on this photo',retry:true};
   if(!out.ok)return {error:out.error==='bad_key'?'The API key in Netlify was not accepted':out.error==='rate_limited'?'Too many receipts at once; try again in a minute':('Claude could not read it ('+(out.error||'error')+')')};
@@ -1876,6 +1899,8 @@ tr.needs-code-v67>td{background:#fff3a6!important}
   // 3. Strong history
   try{const s=historyCandidate(r);if(s){if(s.confidence==='HIGH'&&validateHistoryCode(s)&&s.gl&&(s.cost?s.cls:glOnlyOK(s.gl)))return {gl:s.gl,cost:s.cost||'',cls:s.cls||'',job:normJob(row.job)||s.job||'',source:'History (HIGH): '+s.reason};
    hints.push(`History suggests ${[s.gl,s.cost,s.cls].filter(Boolean).join(' / ')} (${s.confidence})`)}}catch(_){}
+  // 3a. Walter's house pattern for this merchant
+  const hp=housePattern(r);if(hp)return {gl:hp.gl,cost:hp.cost,cls:hp.cls,job:normJob(row.job),source:'House pattern: '+hp.why};
   // 3b. Claude's suggestion from the photo: used only when it is sure and the code is on the company list
   const ac=row.facts?.ai?.coding;
   if(ac&&(ac.gl||ac.cost_code)){const cc=String(ac.cost_code||'').trim(),gl=String(ac.gl||'').trim(),cl=String(ac.class||'').trim();
@@ -1889,6 +1914,7 @@ tr.needs-code-v67>td{background:#fff3a6!important}
   // 5. Merchant guesses are shown as hints only
   try{const g=preliminaryReferenceCandidate(r,currCodes(),currGL());if(g&&(g.gl||g.cost))hints.push(`Merchant guess ${[g.gl,g.cost,g.cls].filter(Boolean).join(' / ')}`)}catch(_){}
   if(row.desc)hints.push(`Note: "${row.desc}"`);
+  if(row.facts?.ai?.job_text&&!row.job)hints.push(`Receipt says job "${row.facts.ai.job_text}"`);
   return {hints};
  }
 
@@ -1911,7 +1937,7 @@ tr.needs-code-v67>td{background:#fff3a6!important}
     else codeCell=`<b>Will stay blank (yellow)</b><div class="muted">${escapeHtml((s?.hints||[]).join(' · ')||'No sure coding source')}</div>`}
    if(r&&row.job){const jc=jobCheck(row);if(jc)codeCell+=`<div class="muted" style="${jc.ok?'':'background:#fff3a6;font-weight:600'}">${escapeHtml(jc.ok?('Job '+jc.job+' will be filled from the note'):jc.why)}</div>`}
    const cls=(!r||(row.job&&jobCheck(row)&&!jobCheck(row).ok)||(blankish(r)&&!(row.code&&row.code.gl&&!row.applied)))?'n-yellow':row.applied?'n-good':'';
-   return `<tr class="${cls}"><td>${img}${open}${row.img?.error?`<div class="muted" style="max-width:170px">${escapeHtml(row.img.error)}</div>`:''}</td><td><b>${escapeHtml(row.date||'no date')}</b> · ${row.amount?money(row.amount):(row.facts?.amount?money(row.facts.amount)+' (read from photo)':'no amount')}<br>${escapeHtml(row.desc)}${row.facts?.ai?`<div style="font-size:12px;margin-top:3px"><b>Claude read:</b> ${escapeHtml([row.facts.ai.merchant,row.facts.ai.date,row.facts.ai.card_last4&&'card '+row.facts.ai.card_last4,row.facts.ai.total?money(row.facts.ai.total):'',row.facts.ai.summary].filter(Boolean).join(' · '))}${row.facts.ai.items?.length?`<br><span class="muted">${escapeHtml(row.facts.ai.items.slice(0,6).map(i=>i.description).join(', '))}</span>`:''}</div>`:''}${row.aiError?`<div class="muted">Claude: ${escapeHtml(row.aiError)}</div>`:''}<div class="muted">${escapeHtml(row.who)}${row.cost||row.job?' · note coding: '+escapeHtml([row.job&&'job '+row.job,row.cost&&'cc '+row.cost,row.cls&&'class '+row.cls].filter(Boolean).join(', ')):''}</div></td><td>${matchCell}</td><td>${codeCell}</td></tr>`}).join('')}</tbody></table>`;
+   return `<tr class="${cls}"><td>${img}${open}${row.img?.error?`<div class="muted" style="max-width:170px">${escapeHtml(row.img.error)}</div>`:''}</td><td><b>${escapeHtml(row.date||'no date')}</b> · ${row.amount?money(row.amount):(row.facts?.amount?money(row.facts.amount)+' (read from photo)':'no amount')}<br>${escapeHtml(row.desc)}${row.facts?.ai?`<div style="font-size:12px;margin-top:3px"><b>Claude read:</b> ${escapeHtml([row.facts.ai.merchant,row.facts.ai.date,row.facts.ai.card_last4&&'card '+row.facts.ai.card_last4,row.facts.ai.total?money(row.facts.ai.total):'',row.facts.ai.summary,row.facts.ai.job_text&&'job on receipt: '+row.facts.ai.job_text].filter(Boolean).join(' · '))}${row.facts.ai.items?.length?`<br><span class="muted">${escapeHtml(row.facts.ai.items.slice(0,6).map(i=>i.description).join(', '))}</span>`:''}</div>`:''}${row.aiError?`<div class="muted">Claude: ${escapeHtml(row.aiError)}</div>`:''}<div class="muted">${escapeHtml(row.who)}${row.cost||row.job?' · note coding: '+escapeHtml([row.job&&'job '+row.job,row.cost&&'cc '+row.cost,row.cls&&'class '+row.cls].filter(Boolean).join(', ')):''}</div></td><td>${matchCell}</td><td>${codeCell}</td></tr>`}).join('')}</tbody></table>`;
   const live=rows.filter(r=>!r.skip),matched=live.filter(r=>r.matchId!=null).length,sure=live.filter(r=>r.matchId!=null&&r.code?.gl).length;
   status(`${live.length} ${company} receipt(s) · ${matched} matched · ${sure} with sure coding`+(rows.length>live.length?` · ${rows.length-live.length} other-company row(s) skipped`:''));
   $v('notesApplyV67').disabled=!matched;

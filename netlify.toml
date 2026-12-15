@@ -1,4 +1,10 @@
 # Netlify settings for CostCode Studio.
-# No build step: the files in this folder are published exactly as they are.
+# The app itself is the static folder "public" (no build step).
+# "netlify/functions" holds the small server function that reads receipt photos with Claude;
+# it uses the ANTHROPIC_API_KEY environment variable set in Netlify (never sent to the browser).
 [build]
-  publish = "."
+  publish = "public"
+
+[functions]
+  directory = "netlify/functions"
+  node_bundler = "esbuild"

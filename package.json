@@ -1,0 +1,9 @@
+{
+  "name": "costcode-studio",
+  "private": true,
+  "type": "module",
+  "description": "CostCode Studio: static app in public/, receipt-reading function in netlify/functions/",
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.21.0"
+  }
+}

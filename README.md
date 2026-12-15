@@ -3,10 +3,9 @@
 Walter's browser app for coding company credit card charges. It is hosted on Netlify at
 https://storied-flan-8c5c2d.netlify.app and installs as a browser app.
 
-Every push to `main` deploys automatically. There is no build step: `index.html` is the whole app.
+Every push to `main` deploys automatically.
 
-- `index.html`: the app
-- `manifest.webmanifest`, `icons/`: what makes it installable
-- `sw.js`: lets it open offline
-- `_redirects`: passes receipt photos through from the notes app
-- `netlify.toml`: tells Netlify to publish this folder as is
+- `public/`: the app itself, published as is (`index.html` is the whole app; `manifest.webmanifest`, `icons/` make it installable; `sw.js` lets it open offline; `_redirects` passes receipt photos through from the notes app)
+- `netlify/functions/read-receipt.mjs`: reads a receipt photo with Claude for the step 4 receipts box. Needs the `ANTHROPIC_API_KEY` environment variable set in Netlify (Site configuration > Environment variables). The key stays on Netlify's server.
+- `package.json`: the function's one dependency (the Anthropic SDK)
+- `netlify.toml`: publish `public/`, functions in `netlify/functions/`

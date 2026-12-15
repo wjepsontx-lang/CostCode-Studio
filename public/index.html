@@ -1714,9 +1714,9 @@ tr.needs-code-v67>td{background:#fff3a6!important}
  const section=$v('receipts')?.closest('section');if(!section)return;
  const box=document.createElement('div');box.id='notesBoxV67';
  box.innerHTML=`<h3>Receipts from the notes app (Excel export)</h3>
- <p class="muted" style="margin:0">Export the Receipts list from the notes app and drop the Excel file here. Each receipt is matched to a charge for the company selected above by amount, date and who turned it in. The receipt photos are opened from their links and read when the amount is missing. Matched charges get <b>Receipt = Y</b>. Coding is filled only when it is certain (cost code typed in the note, your company rules, strong history, or a clear fuel receipt); everything else stays blank, gets a 🚩 and turns <span style="background:#fff3a6;padding:0 4px">yellow</span>.</p>
+ <p class="muted" style="margin:0">Export the Receipts list from the notes app and drop the Excel file here. Each receipt is matched to a charge for the company selected above by amount, date and who turned it in. Each receipt photo is opened from its link and read (by Claude when that is switched on). Matched charges get <b>Receipt = Y</b>. Coding is filled only when it is certain (cost code typed in the note, your company rules, strong history, or a clear fuel receipt); everything else stays blank, gets a 🚩 and turns <span style="background:#fff3a6;padding:0 4px">yellow</span>.</p>
  <div id="notesDropV67">Drop the notes-app Excel export here, or <u>click to choose it</u><input type="file" id="notesFileV67" accept=".xlsx,.csv" hidden></div>
- <div class="flex"><label style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" id="notesOcrAllV67"> Read every receipt photo, not just the ones missing an amount (slower, better coding)</label></div>
+ <div class="flex"><label style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" id="notesAiV67" checked> Read the photos with Claude AI (merchant, date, card, items and total; a few cents per receipt)</label><span class="muted" id="notesAiStateV67"></span></div>
  <div class="flex" style="margin-top:8px"><button id="notesAnalyzeV67" disabled>Match receipts to charges</button><button class="green" id="notesApplyV67" disabled>Mark Receipt = Y and fill sure coding</button><span class="pill" id="notesStatusV67">No export loaded</span></div>
  <div id="notesResultV67"></div>`;
  const h2=section.querySelector('h2');h2.insertAdjacentElement('afterend',box);
@@ -1802,6 +1802,30 @@ tr.needs-code-v67>td{background:#fff3a6!important}
   const got={error:last||'Could not download'};NOTES.blobs.set(row.link,got);return got;
  }
 
+ // ---------- reading photos with Claude (server function /api/read-receipt) ----------
+ const AI_KEY='costcode-studio-notes-ai';
+ async function shrink(file){
+  const bmp=await createImageBitmap(file);const k=Math.min(1,1568/Math.max(bmp.width,bmp.height));
+  const c=document.createElement('canvas');c.width=Math.round(bmp.width*k);c.height=Math.round(bmp.height*k);c.getContext('2d').drawImage(bmp,0,0,c.width,c.height);
+  const url=c.toDataURL('image/jpeg',.88);return url.slice(url.indexOf(',')+1)}
+ function codeListText(){return currCodes().map(c=>[c['G/L'],c['Cost Code'],c.Description,c.Class].map(x=>String(x??'').trim()).join(' | ')).join('\n')}
+ function glOnlyText(){const meals=(typeof MEALS_BY_COMPANY!=='undefined'&&MEALS_BY_COMPANY[$('company').value])||'';
+  return currGL().filter(g=>/^[6-9]\d{3}$/.test(String(g['G/L']).trim())).map(g=>`${g['G/L']} | ${g.Description}`).join('\n')+(meals?`\nMeals account for this company: ${meals}`:'')}
+ async function aiRead(row){
+  if(!/^https?:$/.test(location.protocol))return {error:'The Claude reader only works in the installed app (the Netlify address).'};
+  if(!/^image\//.test(row.img.file.type))return {error:'Not an image'};
+  let res;try{res=await fetch('/api/read-receipt',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({image:await shrink(row.img.file),media_type:'image/jpeg',company:$('company').value,codes:codeListText(),gl_only:glOnlyText(),note:[row.desc,row.who].filter(Boolean).join(' — ')})})}
+  catch(e){return {error:'Could not reach the Claude reader'}}
+  if(res.status===501)return {error:'no_key'};
+  if(res.status===404)return {error:'The Claude reader is not on this site yet'};
+  let out;try{out=JSON.parse((await res.text()).trim())}catch(_){return {error:'The Claude reader sent an unreadable answer'}}
+  if(!out.ok)return {error:out.error==='bad_key'?'The API key in Netlify was not accepted':out.error==='rate_limited'?'Too many receipts at once; try again in a minute':('Claude could not read it ('+(out.error||'error')+')')};
+  return {receipt:out.receipt};
+ }
+ function factsFromAI(x){const items=(x.items||[]).map(i=>i.description+(i.amount?' '+money(i.amount):''));
+  return {ai:x,amounts:x.total>0?[{n:Number(x.total),weight:260}]:[],amount:Number(x.total)||0,card:/^\d{4}$/.test(x.card_last4||'')?x.card_last4:'',date:/^\d{4}-\d{2}-\d{2}$/.test(x.date||'')?x.date:'',kind:x.fuel_kind||'',merchant:String(x.merchant||'').toUpperCase().replace(/[^A-Z0-9 &'-]/g,' ').trim(),items,products:[x.merchant_type].filter(Boolean),raw:'Read by Claude: '+[x.merchant,x.date,x.card_last4&&'card '+x.card_last4,x.total&&money(x.total),x.summary].filter(Boolean).join(' · ')+'\n'+items.join('\n')}}
+ async function pool(list,n,fn){let i=0;await Promise.all(Array.from({length:Math.min(n,list.length)},async()=>{while(i<list.length){const k=i++;await fn(list[k],k)}}))}
+
  // ---------- matching ----------
  function candidatesFor(row){
   const amounts=[];if(row.amount>0)amounts.push({n:row.amount,src:'note'});
@@ -1819,7 +1843,7 @@ tr.needs-code-v67>td{background:#fff3a6!important}
     if(d!=null){if(d>=-2&&d<=7){score+=5;why.push('turned in within a week')}else if(d>=-2&&d<=60){why.push('turned in '+d+' days after the charge')}else{score-=15;why.push(d<0?'charge is after the turn-in date':'turned in '+d+' days after the charge')}}}
    if(ini&&r.initials){if(String(r.initials).toUpperCase()===ini){score+=20;why.push('turned in by cardholder '+ini)}else score-=4}
    if(row.facts?.card){if(row.facts.card===r.card){score+=25;why.push('card '+r.card+' on photo')}else score-=25}
-   const mk=norm(r.merchant);if(words.some(w=>mk.includes(w))){score+=10;why.push('merchant word in note')}
+   const mk=norm(r.merchant);const am=norm(row.facts?.ai?.merchant||'').split(' ').filter(w=>w.length>=4);if(am.length&&am.some(w=>mk.includes(w))){score+=15;why.push('merchant on photo matches')}else if(words.some(w=>mk.includes(w))){score+=10;why.push('merchant word in note')}
    if(r.receipt||receiptYN(r)==='Y'){score-=15;why.push('charge already has a receipt')}
    out.push({id:r.id,r,score:Math.round(score),why:why.join(', ')})}
   return out.sort((a,b)=>b.score-a.score).slice(0,10);
@@ -1849,6 +1873,14 @@ tr.needs-code-v67>td{background:#fff3a6!important}
   // 3. Strong history
   try{const s=historyCandidate(r);if(s){if(s.confidence==='HIGH'&&validateHistoryCode(s)&&s.gl&&(s.cost?s.cls:glOnlyOK(s.gl)))return {gl:s.gl,cost:s.cost||'',cls:s.cls||'',job:normJob(row.job)||s.job||'',source:'History (HIGH): '+s.reason};
    hints.push(`History suggests ${[s.gl,s.cost,s.cls].filter(Boolean).join(' / ')} (${s.confidence})`)}}catch(_){}
+  // 3b. Claude's suggestion from the photo: used only when it is sure and the code is on the company list
+  const ac=row.facts?.ai?.coding;
+  if(ac&&(ac.gl||ac.cost_code)){const cc=String(ac.cost_code||'').trim(),gl=String(ac.gl||'').trim(),cl=String(ac.class||'').trim();
+   let valid=false,code=null;
+   if(cc){code=currCodes().find(c=>String(c['Cost Code']).trim()===cc&&glMatches(c['G/L'],gl));valid=!!code&&(!cl||String(code.Class||'')===cl)}
+   else valid=!!gl&&glOnlyOK(gl)&&currGL().some(g=>String(g['G/L']).trim()===gl);
+   if(ac.confidence==='high'&&valid)return {gl:gl||String(code['G/L']),cost:cc,cls:cc?String(code.Class||''):'',job:normJob(row.job),source:'Claude read the receipt: '+ac.reason};
+   hints.push(`Claude suggests ${[gl,cc,cl].filter(Boolean).join(' / ')} (${ac.confidence}${valid?'':', not on the code list'}): ${ac.reason}`)}
   // 4. The receipt photo itself (fuel etc.)
   if(row.facts){try{const c=suggestCode(row.facts,r);if(c&&c.gl&&c.cost&&c.cls&&c.confidence==='high')return {gl:c.gl,cost:c.cost,cls:c.cls,job:normJob(row.job),source:'Receipt photo: '+c.reason};if(c&&c.gl)hints.push(`Photo suggests ${c.gl} / ${c.cost} / ${c.cls} (${c.reason})`);else if(c?.reason)hints.push(c.reason)}catch(_){}}
   // 5. Merchant guesses are shown as hints only
@@ -1876,7 +1908,7 @@ tr.needs-code-v67>td{background:#fff3a6!important}
     else codeCell=`<b>Will stay blank (yellow)</b><div class="muted">${escapeHtml((s?.hints||[]).join(' · ')||'No sure coding source')}</div>`}
    if(r&&row.job){const jc=jobCheck(row);if(jc)codeCell+=`<div class="muted" style="${jc.ok?'':'background:#fff3a6;font-weight:600'}">${escapeHtml(jc.ok?('Job '+jc.job+' will be filled from the note'):jc.why)}</div>`}
    const cls=(!r||(row.job&&jobCheck(row)&&!jobCheck(row).ok)||(blankish(r)&&!(row.code&&row.code.gl&&!row.applied)))?'n-yellow':row.applied?'n-good':'';
-   return `<tr class="${cls}"><td>${img}${open}${row.img?.error?`<div class="muted" style="max-width:170px">${escapeHtml(row.img.error)}</div>`:''}</td><td><b>${escapeHtml(row.date||'no date')}</b> · ${row.amount?money(row.amount):(row.facts?.amount?money(row.facts.amount)+' (read from photo)':'no amount')}<br>${escapeHtml(row.desc)}<div class="muted">${escapeHtml(row.who)}${row.cost||row.job?' · note coding: '+escapeHtml([row.job&&'job '+row.job,row.cost&&'cc '+row.cost,row.cls&&'class '+row.cls].filter(Boolean).join(', ')):''}</div></td><td>${matchCell}</td><td>${codeCell}</td></tr>`}).join('')}</tbody></table>`;
+   return `<tr class="${cls}"><td>${img}${open}${row.img?.error?`<div class="muted" style="max-width:170px">${escapeHtml(row.img.error)}</div>`:''}</td><td><b>${escapeHtml(row.date||'no date')}</b> · ${row.amount?money(row.amount):(row.facts?.amount?money(row.facts.amount)+' (read from photo)':'no amount')}<br>${escapeHtml(row.desc)}${row.facts?.ai?`<div style="font-size:12px;margin-top:3px"><b>Claude read:</b> ${escapeHtml([row.facts.ai.merchant,row.facts.ai.date,row.facts.ai.card_last4&&'card '+row.facts.ai.card_last4,row.facts.ai.total?money(row.facts.ai.total):'',row.facts.ai.summary].filter(Boolean).join(' · '))}${row.facts.ai.items?.length?`<br><span class="muted">${escapeHtml(row.facts.ai.items.slice(0,6).map(i=>i.description).join(', '))}</span>`:''}</div>`:''}${row.aiError?`<div class="muted">Claude: ${escapeHtml(row.aiError)}</div>`:''}<div class="muted">${escapeHtml(row.who)}${row.cost||row.job?' · note coding: '+escapeHtml([row.job&&'job '+row.job,row.cost&&'cc '+row.cost,row.cls&&'class '+row.cls].filter(Boolean).join(', ')):''}</div></td><td>${matchCell}</td><td>${codeCell}</td></tr>`}).join('')}</tbody></table>`;
   const live=rows.filter(r=>!r.skip),matched=live.filter(r=>r.matchId!=null).length,sure=live.filter(r=>r.matchId!=null&&r.code?.gl).length;
   status(`${live.length} ${company} receipt(s) · ${matched} matched · ${sure} with sure coding`+(rows.length>live.length?` · ${rows.length-live.length} other-company row(s) skipped`:''));
   $v('notesApplyV67').disabled=!matched;
@@ -1894,7 +1926,7 @@ tr.needs-code-v67>td{background:#fff3a6!important}
  async function analyze(){
   if(NOTES.busy)return;if(!records.length)return alert('Import your transaction CSV first.');if(!NOTES.rows.length)return alert('Load the notes-app export first.');
   NOTES.busy=true;$v('notesAnalyzeV67').disabled=true;$v('notesApplyV67').disabled=true;
-  const company=$('company').value,ocrAll=$v('notesOcrAllV67').checked;let worker=null;
+  const company=$('company').value,useAI=$v('notesAiV67').checked;let worker=null;
   try{
    const live=[];
    for(const row of NOTES.rows){row.skip='';row.applied=false;
@@ -1902,7 +1934,12 @@ tr.needs-code-v67>td{background:#fff3a6!important}
     live.push(row)}
    let n=0;for(const row of live){n++;status(`Opening receipt photo ${n} of ${live.length}…`);row.img=await fetchImage(row)}
    for(const row of live){row.cands=candidatesFor(row);row.matchId=pickUnique(row.cands)}
-   const needOcr=live.filter(row=>row.img?.file&&!row.facts&&(ocrAll||!row.amount||row.matchId==null));
+   if(useAI&&!NOTES.aiOff){const todo=live.filter(row=>row.img?.file&&!row.facts?.ai);let k=0;
+    await pool(todo,3,async row=>{const got=await aiRead(row);k++;status(`Claude is reading receipt photos: ${k} of ${todo.length}…`);
+     if(got.receipt){row.facts=factsFromAI(got.receipt);row.aiError=''}else{if(got.error==='no_key')NOTES.aiOff='The Claude reader needs its API key added in Netlify (see setup). Using the basic reader for now.';else row.aiError=got.error}});
+    for(const row of live){row.cands=candidatesFor(row);row.matchId=pickUnique(row.cands)}}
+   $v('notesAiStateV67').textContent=NOTES.aiOff||'';
+   const needOcr=live.filter(row=>row.img?.file&&!row.facts&&(!row.amount||row.matchId==null));
    if(needOcr.length){
     if(!window.Tesseract)status('Receipt reader unavailable (needs internet once); matching on note amounts only');
     else{worker=await Tesseract.createWorker('eng',1,{logger:()=>{}});
@@ -1912,7 +1949,7 @@ tr.needs-code-v67>td{background:#fff3a6!important}
    const dup=new Map();for(const row of live)if(row.matchId!=null)dup.set(row.matchId,(dup.get(row.matchId)||0)+1);
    for(const row of live)if(row.matchId!=null&&dup.get(row.matchId)>1){row.matchId=null;row.dupNote=true}
    for(const row of live){
-    if(!row.cands?.length)row.noMatch=!row.amount&&!row.facts?.amounts?.length?'No amount in the note and none could be read from the photo. Add the amount in the notes app, or attach it by hand below.':`No ${company} charge for ${money(row.amount||row.facts?.amount||0)} on this statement${row.date?' (receipt dated '+row.date+')':''}. It may belong to another month or card.`;
+    if(!row.cands?.length)row.noMatch=!row.amount&&!row.facts?.amounts?.length?'No amount in the note and none could be read from the photo. Add the amount in the notes app.':`No ${company} charge for ${money(row.amount||row.facts?.amount||0)} on this statement${row.date?' (receipt dated '+row.date+')':''}. It may belong to another month or card.`;
     const r=row.matchId!=null?records.find(x=>x.id===row.matchId):null;row.code=r?sureCoding(row,r):null}
   }catch(e){status('Error: '+e.message)}
   finally{if(worker)try{await worker.terminate()}catch(_){}NOTES.busy=false;$v('notesAnalyzeV67').disabled=false;draw()}
@@ -1954,6 +1991,7 @@ tr.needs-code-v67>td{background:#fff3a6!important}
  input.onchange=()=>{if(input.files[0])load(input.files[0]);input.value=''};
  drop.ondragover=e=>{e.preventDefault();drop.classList.add('over')};drop.ondragleave=()=>drop.classList.remove('over');
  drop.ondrop=e=>{e.preventDefault();drop.classList.remove('over');const f=[...e.dataTransfer.files].find(f=>/\.(xlsx|csv)$/i.test(f.name));if(f)load(f);else alert('Drop the Excel (.xlsx) export from the notes app.')};
+ const aiBox=$v('notesAiV67');try{if(localStorage.getItem(AI_KEY)==='off')aiBox.checked=false}catch(_){}aiBox.onchange=()=>{try{localStorage.setItem(AI_KEY,aiBox.checked?'on':'off')}catch(_){}};
  $v('notesAnalyzeV67').onclick=analyze;$v('notesApplyV67').onclick=apply;
  $('company').addEventListener('change',()=>{if(NOTES.rows.length&&records.length)analyze()});
 })();

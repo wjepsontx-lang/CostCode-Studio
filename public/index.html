@@ -1648,47 +1648,6 @@ el('masterCards').addEventListener('change',e=>{let f=e.target.files[0];if(f)loa
  load();
 })();
 </script>
-<script>
-// Hosted: keep the current month's work in this browser so it survives closing the page.
-(function(){
- const KEY='costcode-studio-session',TPL='costcode-studio-template';
- const get=k=>{try{return localStorage.getItem(k)}catch(_){return null}},put=(k,v)=>{try{localStorage.setItem(k,v);return true}catch(_){return false}},del=k=>{try{localStorage.removeItem(k)}catch(_){}};
- const $s=id=>document.getElementById(id);
- function state(){return {v:1,savedAt:new Date().toISOString(),company:$s('company').value,period:$s('period').value,previous:$s('previous').value,ending:$s('ending').value,cardMappings:$s('cardMappings').value,records,cards:window.costCodeCardholders||{},names:window.costCodeCardholderNames||{}}}
- let last='',enabled=false;
- function autosave(){if(!enabled||!records.length)return;const st=state();const body=JSON.stringify({...st,savedAt:''});if(body===last)return;last=body;put(KEY,JSON.stringify(st))}
- setInterval(autosave,4000);
- $s('template').addEventListener('change',async e=>{const f=e.target.files[0];if(!f)return;const b=new Uint8Array(await f.arrayBuffer());let bin='';for(let i=0;i<b.length;i+=32768)bin+=String.fromCharCode.apply(null,b.subarray(i,i+32768));put(TPL,JSON.stringify({name:f.name,data:btoa(bin)}))});
- function restoreTemplate(){const t=get(TPL);if(!t)return '';try{const o=JSON.parse(t);loadedTemplate=Uint8Array.from(atob(o.data),c=>c.charCodeAt(0)).buffer;return o.name}catch(_){return ''}}
- const bar=document.createElement('div');bar.className='notice';bar.id='sessionBar';
- const main=document.querySelector('main');main.insertBefore(bar,main.firstChild);
- function show(){
-  const raw=get(KEY);let st=null;try{st=raw&&JSON.parse(raw)}catch(_){}
-  bar.textContent='';
-  const b=document.createElement('b');
-  if(st&&st.records&&st.records.length){
-   b.textContent='Saved work found: ';bar.appendChild(b);
-   const t=document.createElement('span');t.textContent=`${st.company}, period ending ${st.period||'(not set)'}, ${st.records.length} transactions, saved ${new Date(st.savedAt).toLocaleString()}.`;bar.appendChild(t);
-   const r=document.createElement('button');r.type='button';r.textContent='Continue where I left off';r.onclick=()=>restore(st);bar.appendChild(r);
-   const n=document.createElement('button');n.type='button';n.className='light';n.textContent='Start a new month';n.onclick=()=>{del(KEY);enabled=true;last='';show()};bar.appendChild(n);
-  }else{enabled=true;b.textContent='Your work saves automatically in this browser.';bar.appendChild(b);const t=document.createElement('span');t.className='muted';t.textContent=' Receipt images and history files are not kept; your Excel template is.';bar.appendChild(t)}
- }
- function restore(st){
-  const c=$s('company');c.value=st.company;c.dispatchEvent(new Event('change'));
-  Object.assign(window.costCodeCardholders||{},st.cards||{});Object.assign(window.costCodeCardholderNames||{},st.names||{});
-  records=st.records||[];
-  $s('period').value=st.period||'';$s('previous').value=st.previous||'';$s('ending').value=st.ending||'';$s('cardMappings').value=st.cardMappings||'';
-  const tpl=restoreTemplate();
-  stats();render();enabled=true;last='';
-  bar.textContent='';const b=document.createElement('b');b.textContent='Restored '+records.length+' transactions.';bar.appendChild(b);
-  const t=document.createElement('span');t.textContent=tpl?` Excel template: ${tpl}.`:' Upload your Excel template again before exporting.';bar.appendChild(t);
-  $s('importStatus').className='notice good';$s('importStatus').textContent=`Restored ${records.length} transactions from your saved work. Upload historical masters or receipts again if you need them.`;
- }
- $s('csv').addEventListener('change',()=>{enabled=true;last=''});
- if(!get(KEY))restoreTemplate();
- show();
-})();
-</script>
 <style>
 #notesBoxV67{border:2px solid #2f7d4f;border-radius:10px;padding:14px 16px;margin:6px 0 18px;background:#f4fbf6}
 #notesBoxV67 h3{margin:0 0 6px}
@@ -1822,6 +1781,7 @@ tr.needs-code-v67>td{background:#fff3a6!important}
  };
  function housePattern(r){const list=HOUSE_PATTERNS[$('company').value]||[];const hit=list.find(h=>h.re.test(r.merchant||''));if(!hit)return null;
   const code=currCodes().find(c=>String(c['Cost Code']).trim()===hit.cost&&glMatches(c['G/L'],hit.gl));return code?{...hit,cls:String(code.Class||hit.cls)}:null}
+ window.__housePatternsV67=HOUSE_PATTERNS;
  function patternsText(){return (HOUSE_PATTERNS[$('company').value]||[]).map(h=>`${h.why}: ${h.gl} / ${h.cost} / class ${h.cls}`).join('\n')}
  async function shrink(file){
   const bmp=await createImageBitmap(file);const k=Math.min(1,1280/Math.max(bmp.width,bmp.height));
@@ -2023,6 +1983,109 @@ tr.needs-code-v67>td{background:#fff3a6!important}
  const aiBox=$v('notesAiV67');try{if(localStorage.getItem(AI_KEY)==='off')aiBox.checked=false}catch(_){}aiBox.onchange=()=>{try{localStorage.setItem(AI_KEY,aiBox.checked?'on':'off')}catch(_){}};
  $v('notesAnalyzeV67').onclick=analyze;$v('notesApplyV67').onclick=apply;
  $('company').addEventListener('change',()=>{if(NOTES.rows.length&&records.length)analyze()});
+})();
+</script>
+<style>
+/* V67b: the receipts table stays inside the page; long text wraps */
+#notesTableV67{table-layout:fixed}
+#notesTableV67 th,#notesTableV67 td{white-space:normal!important;overflow-wrap:anywhere;word-break:break-word}
+#notesTableV67 th:nth-child(1){width:86px}#notesTableV67 th:nth-child(3){width:32%}#notesTableV67 th:nth-child(4){width:24%}
+#notesTableV67 select{max-width:100%;width:100%}
+#notesResultV67{max-width:100%;overflow-x:auto}
+header .v67-update{float:right;margin-top:4px;background:#fff;color:#16354e;border:0;border-radius:6px;padding:7px 14px;font-weight:700;cursor:pointer}
+#guideV67{background:#fff;border:1px solid #dae3ec;border-radius:10px;padding:12px 18px;margin-bottom:14px}
+#guideV67 summary{font-weight:700;font-size:16px;cursor:pointer}
+#guideV67 .cols{display:flex;gap:28px;flex-wrap:wrap}#guideV67 .cols>div{flex:1 1 420px;min-width:300px}
+#guideV67 ol,#guideV67 ul{margin:6px 0 0 0;padding-left:20px}#guideV67 li{margin:3px 0}
+#workBarV67{margin-bottom:14px}
+</style>
+<script>
+// V67b: Walter's clean-up (all companies)
+(function(){
+ const $w=id=>document.getElementById(id);
+ const main=document.querySelector('main');
+ // 1. Remove the old "Local receipt analysis" and "New in V10" boxes
+ for(const n of [...document.querySelectorAll('main .notice')])if(/^\s*(Local receipt analysis|New in V10)/i.test(n.textContent))n.remove();
+
+ // 2. Update button in the header: gets the newest version without Ctrl+Shift+R (your work is saved first)
+ const hdr=document.querySelector('header');
+ if(hdr){const b=document.createElement('button');b.type='button';b.className='v67-update';b.textContent='⟳ Update app';b.title='Load the newest version of CostCode Studio. Your saved work stays.';
+  b.onclick=async()=>{b.disabled=true;b.textContent='Updating…';try{window.__saveWorkV67?.()}catch(_){}
+   try{const reg=await navigator.serviceWorker?.getRegistration();await reg?.update()}catch(_){}
+   try{for(const k of await caches.keys())await caches.delete(k)}catch(_){}
+   try{await fetch(location.pathname,{cache:'reload'})}catch(_){}
+   location.reload()};
+  hdr.insertBefore(b,hdr.firstChild)}
+
+ // 3. Each company keeps its own work (transactions, statement fields, Excel template)
+ const WORK='costcode-studio-work-',TPLK='costcode-studio-template-';
+ const get=k=>{try{return localStorage.getItem(k)}catch(_){return null}},put=(k,v)=>{try{localStorage.setItem(k,v);return true}catch(_){return false}},del=k=>{try{localStorage.removeItem(k)}catch(_){}};
+ const F=['period','previous','ending','cardMappings'];
+ // one-time move of the old single saved session / template to its company
+ try{const old=get('costcode-studio-session');if(old){const st=JSON.parse(old);if(st&&st.company&&!get(WORK+st.company))put(WORK+st.company,old);del('costcode-studio-session')}
+  const ot=get('costcode-studio-template');if(ot){const c=(old&&JSON.parse(old).company)||$('company').value;if(!get(TPLK+c))put(TPLK+c,ot);del('costcode-studio-template')}}catch(_){}
+ const LASTCO='costcode-studio-last-company';
+ {const lc=get(LASTCO);if(lc&&lc!==$('company').value&&[...$('company').options].some(o=>o.value===lc)){$('company').value=lc;setTimeout(()=>$('company').dispatchEvent(new Event('change')),0)}}
+ let current=$('company').value,lastBody='';
+ function snapshot(){const st={v:2,company:current,savedAt:new Date().toISOString(),records,cards:(window.costCodeCardholders||{})[current]||null,names:(window.costCodeCardholderNames||{})[current]||null};for(const f of F)st[f]=$w(f)?.value||'';return st}
+ function save(){if(!records.length)return;const st=snapshot();const body=JSON.stringify({...st,savedAt:''});if(body===lastBody)return;lastBody=body;
+  if(!put(WORK+current,JSON.stringify(st)))bar('Could not save — browser storage is full.')}
+ window.__saveWorkV67=save;
+ function loadTemplate(c){const t=get(TPLK+c);if(!t){loadedTemplate=null;return ''}try{const o=JSON.parse(t);loadedTemplate=Uint8Array.from(atob(o.data),ch=>ch.charCodeAt(0)).buffer;return o.name}catch(_){loadedTemplate=null;return ''}}
+ function load(c){let st=null;try{st=JSON.parse(get(WORK+c)||'null')}catch(_){}
+  records=st?.records||[];for(const f of F)if($w(f))$w(f).value=st?.[f]||'';
+  try{if(st&&st.v!==2){Object.assign(window.costCodeCardholders||{},st.cards||{});Object.assign(window.costCodeCardholderNames||{},st.names||{})}else if(st?.cards&&window.costCodeCardholders)costCodeCardholders[c]={...(costCodeCardholders[c]||{}),...st.cards};if(st?.names&&window.costCodeCardholderNames)costCodeCardholderNames[c]={...(costCodeCardholderNames[c]||{}),...st.names}}catch(_){}
+  const tpl=loadTemplate(c);lastBody=st?JSON.stringify({...st,savedAt:''}):'';
+  try{stats()}catch(_){}try{render()}catch(_){}
+  bar(st?.records?.length?`${c}: picked up where you left off — ${st.records.length} transactions${st.period?', period '+st.period:''}${st.savedAt&&!isNaN(new Date(st.savedAt))?', saved '+new Date(st.savedAt).toLocaleString():''}.${tpl?' Template: '+tpl+'.':''}`:`${c}: nothing worked on yet. Your ${c} work will save automatically.`,!!st?.records?.length)}
+ const wb=document.createElement('div');wb.className='notice';wb.id='workBarV67';
+ function bar(text,hasWork){wb.textContent='';const s=document.createElement('span');s.textContent=text+' ';wb.appendChild(s);
+  if(hasWork){const n=document.createElement('button');n.type='button';n.className='light';n.textContent=`Start a new month for ${current}`;
+   n.onclick=()=>{if(!confirm(`Clear the saved ${current} work and start a new month? Other companies are not touched.`))return;del(WORK+current);records=[];for(const f of F)if($w(f))$w(f).value='';lastBody='';try{stats()}catch(_){}try{render()}catch(_){}bar(`${current}: cleared. Import this month's transactions to start.`,false)};wb.appendChild(n)}}
+ // the old single-session bar is replaced by this one
+ $w('sessionBar')?.remove();
+ // switch BEFORE the other company-change handlers run, so they work on the new company's lines
+ document.addEventListener('change',e=>{if(e.target?.id!=='company')return;const next=e.target.value;if(next===current)return;
+  save();current=next;put(LASTCO,next);load(next);try{if(window.__notesV67){__notesV67.rows.forEach(r=>{r.applied=false;r.matchId=null;r.code=null})}}catch(_){}},true);
+ $w('template')?.addEventListener('change',async e=>{const f=e.target.files[0];if(!f)return;const b=new Uint8Array(await f.arrayBuffer());let bin='';for(let i=0;i<b.length;i+=32768)bin+=String.fromCharCode.apply(null,b.subarray(i,i+32768));put(TPLK+current,JSON.stringify({name:f.name,data:btoa(bin)}))});
+ setInterval(save,3000);window.addEventListener('beforeunload',save);document.addEventListener('visibilitychange',()=>{if(document.hidden)save()});
+
+ // 4. How-to and this company's rules, at the top
+ const g=document.createElement('details');g.id='guideV67';g.open=true;
+ const esc=v=>String(v??'').replace(/[&<>"]/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[x]));
+ const COMPANY_NOTES={
+  AMOT:['Fuel: only Ruben Perez (card 3336) RaceTrac/QT fuel is 5004 / 6030 / 4; other fuel needs review.','Convenience store, grocery, Walmart and ice runs: 5005 / 8020 / 11 (ice/water).','Safety vendors (Industrial Safety Products, Malta, White Cap…): GL 5540 only, no job or cost code.','Cards 2071 Edgar Perez and 2867 Daniel Galvan: job 04-99 (yard/shop).','Meals: 6300 (100%) / 6301 (50%).'],
+  RWC:['Div column: card 0627 Javier Trenado = 20 (Waterproof), everyone else 10 (Glass).','Field fuel 5005 / 8170 / 11. Fuel for a cardholder with no ExakTime hours: GL 5202 only, no job or cost code.','Safety vendors (Malta, White Cap): GL 5540 only.','Meals: $100 or more 6300, smaller 6301.'],
+  Crosspoint:['Fuel: 5004 / 401 / 4 with a job for field cardholders; GL 5505 only for office cards (2804, 2775, 9834, 1412).','Materials: 5003 / 210 / 2.','Meals: mostly 6101 (50%); 6100 for 100%.','A/P vendors go to the end of the master.'],
+  Vitex:['No cost-code list loaded yet for Vitex.']};
+ function drawGuide(){const c=$('company').value;
+  let ap=[];try{ap=apVendors()}catch(_){}
+  let rules=[];try{rules=(companyRules||[]).filter(r=>r.enabled!==false)}catch(_){}
+  const hp=(window.__housePatternsV67||{})[c]||[];
+  const meals=(typeof MEALS_BY_COMPANY!=='undefined'&&MEALS_BY_COMPANY[c])||'';
+  g.innerHTML=`<summary>How to use CostCode Studio · rules for ${esc(c)}</summary><div class="cols"><div><b>Steps</b><ol>
+   <li><b>Pick the company</b> (step 1). Each company keeps its own saved work; switching just loads that company.</li>
+   <li><b>Import</b> the Capital One transaction CSV and the statement PDF (step 1). Add the master cardholder list and ExakTime hours if you have them.</li>
+   <li><b>Check the statement</b> (step 2): period and balances must reconcile; fill any unmatched cards.</li>
+   <li><b>Load history</b> (prior completed masters) and run your <b>company rules</b> to code the repeat charges.</li>
+   <li><b>Receipts</b> (step 4): drop the notes-app Excel export, click <i>Match receipts to charges</i>, check the matches, then <i>Mark Receipt = Y and fill sure coding</i>.</li>
+   <li><b>Review</b> (step 5): anything yellow / 🚩 needs your eyes. Fill jobs from ExakTime hours if needed (receipt jobs are kept).</li>
+   <li><b>Export</b> (step 6) into your Excel template and check it in Excel.</li>
+   <li>Use <b>⟳ Update app</b> (top right) to get the newest version. Your work is kept.</li></ol></div>
+   <div><b>Rules in place for ${esc(c)}</b><ul>
+   <li>If the app is not sure, the line stays <b>blank and yellow</b>; it never guesses.</li>
+   ${hp.map(h=>`<li>${esc(h.why)}: <b>${esc(h.gl)} / ${esc(h.cost)} / ${esc(h.cls)}</b></li>`).join('')}
+   ${(COMPANY_NOTES[c]||[]).map(t=>`<li>${esc(t)}</li>`).join('')}
+   ${meals&&!(COMPANY_NOTES[c]||[]).some(t=>/Meals/.test(t))?`<li>Meals GL ${esc(meals)}</li>`:''}
+   <li>A/P vendors (no coding, end of master): ${ap.length?esc(ap.join(', ')):'none set'}</li>
+   <li>Saved company rules: ${rules.length?rules.map(r=>esc(r.name||r.merchant||'rule')).join(', '):'none yet (add them under Company coding rules)'}</li>
+   </ul></div></div>`}
+ main.insertBefore(g,main.firstChild);main.insertBefore(wb,g.nextSibling);
+ $('company').addEventListener('change',()=>setTimeout(drawGuide,0));
+ document.getElementById('saveAP')?.addEventListener('click',()=>setTimeout(drawGuide,0));
+ setInterval(()=>{if(!g.matches(':hover'))drawGuide()},15000);
+ // start: load the selected company's saved work
+ load(current);drawGuide();
 })();
 </script>
 

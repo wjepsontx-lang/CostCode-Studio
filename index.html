@@ -1812,9 +1812,12 @@ tr.needs-code-v67>td{background:#fff3a6!important}
   const out=[];
   for(const r of records){if(!r.debit||taken.has(r.id))continue;const a=amounts.find(x=>Math.abs(x.n-r.debit)<.011);if(!a)continue;
    let score=a.src==='note'?70:55+Math.min(30,(a.weight||0)/8);const why=[a.src==='note'?'amount from note':'amount read from photo'];
-   const d=dayDiff(row.date,recDate(r));
-   if(d!=null){if(d>=0&&d<=1){score+=15;why.push('same/next day')}else if(d>=-1&&d<=4){score+=8;why.push(Math.abs(d)+' days apart')}else if(Math.abs(d)<=10){score+=0;why.push(Math.abs(d)+' days apart')}else{score-=20;why.push(Math.abs(d)+' days apart')}}
-   if(ini&&r.initials){if(String(r.initials).toUpperCase()===ini){score+=20;why.push('turned in by cardholder '+ini)}else score-=8}
+   // The note's Date is the day the receipt was turned in; the photo's own date (when it can be read) is the purchase date.
+   const pd=row.facts?.date?dayDiff(row.facts.date,recDate(r)):null;
+   if(pd!=null){if(Math.abs(pd)<=1){score+=15;why.push('photo date matches')}else if(Math.abs(pd)<=4){score+=6;why.push('photo date '+Math.abs(pd)+' days off')}else{score-=10;why.push('photo date '+Math.abs(pd)+' days off')}}
+   else{const d=dayDiff(row.date,recDate(r));
+    if(d!=null){if(d>=-2&&d<=7){score+=5;why.push('turned in within a week')}else if(d>=-2&&d<=60){why.push('turned in '+d+' days after the charge')}else{score-=15;why.push(d<0?'charge is after the turn-in date':'turned in '+d+' days after the charge')}}}
+   if(ini&&r.initials){if(String(r.initials).toUpperCase()===ini){score+=20;why.push('turned in by cardholder '+ini)}else score-=4}
    if(row.facts?.card){if(row.facts.card===r.card){score+=25;why.push('card '+r.card+' on photo')}else score-=25}
    const mk=norm(r.merchant);if(words.some(w=>mk.includes(w))){score+=10;why.push('merchant word in note')}
    if(r.receipt||receiptYN(r)==='Y'){score-=15;why.push('charge already has a receipt')}

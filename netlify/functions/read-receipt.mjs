@@ -102,8 +102,8 @@ export default async (req) => {
       const beat = setInterval(() => controller.enqueue(encoder.encode(" ")), 3000);
       const finish = (obj) => { clearInterval(beat); controller.enqueue(encoder.encode(JSON.stringify(obj))); controller.close(); };
       try {
-        const message = await client.beta.messages
-          .stream({
+        const t0 = Date.now();
+        const call = client.beta.messages.stream({
             model: "claude-opus-5-5",
             max_tokens: 16000,
             betas: ["server-side-fallback-2026-07-01"],
@@ -120,13 +120,19 @@ export default async (req) => {
                 ],
               },
             ],
-          })
-          .finalMessage();
+          });
+        // Netlify ends a function after about 30 seconds; stop at 26 so the app gets a clear answer instead of nothing.
+        let timer;
+        const timeout = new Promise((resolve) => { timer = setTimeout(() => resolve("timeout"), 26000); });
+        const message = await Promise.race([call.finalMessage(), timeout]);
+        clearTimeout(timer);
+        console.log("read-receipt", message === "timeout" ? "timeout" : `done in ${Date.now() - t0} ms, stop ${message.stop_reason}`);
+        if (message === "timeout") { try { call.abort(); } catch {} return finish({ error: "timeout" }); }
 
         if (message.stop_reason === "refusal") return finish({ error: "refused" });
-        const call = message.content.find((b) => b.type === "tool_use" && b.name === "record_receipt");
-        if (!call) return finish({ error: "no_result" });
-        finish({ ok: true, receipt: call.input, model: message.model });
+        const used = message.content.find((b) => b.type === "tool_use" && b.name === "record_receipt");
+        if (!used) return finish({ error: "no_result" });
+        finish({ ok: true, receipt: used.input, model: message.model });
       } catch (err) {
         let kind = "error";
         if (err instanceof Anthropic.AuthenticationError) kind = "bad_key";

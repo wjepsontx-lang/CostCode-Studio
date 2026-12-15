@@ -1805,7 +1805,7 @@ tr.needs-code-v67>td{background:#fff3a6!important}
  // ---------- reading photos with Claude (server function /api/read-receipt) ----------
  const AI_KEY='costcode-studio-notes-ai';
  async function shrink(file){
-  const bmp=await createImageBitmap(file);const k=Math.min(1,1568/Math.max(bmp.width,bmp.height));
+  const bmp=await createImageBitmap(file);const k=Math.min(1,1280/Math.max(bmp.width,bmp.height));
   const c=document.createElement('canvas');c.width=Math.round(bmp.width*k);c.height=Math.round(bmp.height*k);c.getContext('2d').drawImage(bmp,0,0,c.width,c.height);
   const url=c.toDataURL('image/jpeg',.88);return url.slice(url.indexOf(',')+1)}
  function codeListText(){return currCodes().map(c=>[c['G/L'],c['Cost Code'],c.Description,c.Class].map(x=>String(x??'').trim()).join(' | ')).join('\n')}
@@ -1818,7 +1818,9 @@ tr.needs-code-v67>td{background:#fff3a6!important}
   catch(e){return {error:'Could not reach the Claude reader'}}
   if(res.status===501)return {error:'no_key'};
   if(res.status===404)return {error:'The Claude reader is not on this site yet'};
-  let out;try{out=JSON.parse((await res.text()).trim())}catch(_){return {error:'The Claude reader sent an unreadable answer'}}
+  const text=(await res.text()).trim();let out;
+  try{out=JSON.parse(text)}catch(_){return {error:text?`unexpected answer (status ${res.status}): ${text.replace(/<[^>]+>/g,' ').replace(/\s+/g,' ').slice(0,140)}`:`no answer (status ${res.status}); the reader was probably cut off for taking too long`,retry:!text}}
+  if(out.error==='timeout')return {error:'Claude took too long on this photo',retry:true};
   if(!out.ok)return {error:out.error==='bad_key'?'The API key in Netlify was not accepted':out.error==='rate_limited'?'Too many receipts at once; try again in a minute':('Claude could not read it ('+(out.error||'error')+')')};
   return {receipt:out.receipt};
  }
@@ -1837,7 +1839,8 @@ tr.needs-code-v67>td{background:#fff3a6!important}
   for(const r of records){if(!r.debit||taken.has(r.id))continue;const a=amounts.find(x=>Math.abs(x.n-r.debit)<.011);if(!a)continue;
    let score=a.src==='note'?70:55+Math.min(30,(a.weight||0)/8);const why=[a.src==='note'?'amount from note':'amount read from photo'];
    // The note's Date is the day the receipt was turned in; the photo's own date (when it can be read) is the purchase date.
-   const pd=row.facts?.date?dayDiff(row.facts.date,recDate(r)):null;
+   let pd=row.facts?.date?dayDiff(row.facts.date,recDate(r)):null;
+   if(pd!=null&&row.date){const back=dayDiff(row.date,row.facts.date);if(back==null||back<-3||back>120)pd=null} // a misread photo date (e.g. wrong year) is ignored
    if(pd!=null){if(Math.abs(pd)<=1){score+=15;why.push('photo date matches')}else if(Math.abs(pd)<=4){score+=6;why.push('photo date '+Math.abs(pd)+' days off')}else{score-=10;why.push('photo date '+Math.abs(pd)+' days off')}}
    else{const d=dayDiff(row.date,recDate(r));
     if(d!=null){if(d>=-2&&d<=7){score+=5;why.push('turned in within a week')}else if(d>=-2&&d<=60){why.push('turned in '+d+' days after the charge')}else{score-=15;why.push(d<0?'charge is after the turn-in date':'turned in '+d+' days after the charge')}}}
@@ -1935,7 +1938,7 @@ tr.needs-code-v67>td{background:#fff3a6!important}
    let n=0;for(const row of live){n++;status(`Opening receipt photo ${n} of ${live.length}…`);row.img=await fetchImage(row)}
    for(const row of live){row.cands=candidatesFor(row);row.matchId=pickUnique(row.cands)}
    if(useAI&&!NOTES.aiOff){const todo=live.filter(row=>row.img?.file&&!row.facts?.ai);let k=0;
-    await pool(todo,3,async row=>{const got=await aiRead(row);k++;status(`Claude is reading receipt photos: ${k} of ${todo.length}…`);
+    await pool(todo,2,async row=>{let got=await aiRead(row);if(got.retry)got=await aiRead(row);k++;status(`Claude is reading receipt photos: ${k} of ${todo.length}…`);
      if(got.receipt){row.facts=factsFromAI(got.receipt);row.aiError=''}else{if(got.error==='no_key')NOTES.aiOff='The Claude reader needs its API key added in Netlify (see setup). Using the basic reader for now.';else row.aiError=got.error}});
     for(const row of live){row.cands=candidatesFor(row);row.matchId=pickUnique(row.cands)}}
    $v('notesAiStateV67').textContent=NOTES.aiOff||'';

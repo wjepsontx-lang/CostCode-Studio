@@ -9,3 +9,5 @@ Every push to `main` deploys automatically.
 - `netlify/functions/read-receipt.mjs`: reads a receipt photo with Claude for the step 4 receipts box. Needs the `ANTHROPIC_API_KEY` environment variable set in Netlify (Site configuration > Environment variables). The key stays on Netlify's server.
 - `package.json`: the function's one dependency (the Anthropic SDK)
 - `netlify.toml`: publish `public/`, functions in `netlify/functions/`
+
+Setup note: after adding or changing ANTHROPIC_API_KEY in Netlify, a new deploy is needed for the function to see it.

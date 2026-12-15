@@ -1,0 +1,4 @@
+# Netlify settings for CostCode Studio.
+# No build step: the files in this folder are published exactly as they are.
+[build]
+  publish = "."

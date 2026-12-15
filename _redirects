@@ -1,0 +1,2 @@
+# Receipt photos from the notes app, passed through so this site can read them
+/notes-files/*  https://company-notes.netlify.app/api/files/:splat  200
